@@ -1585,9 +1585,14 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 		return xs, ys
 	end
 
+	# Used to show a message if the user selects islands or loops and the system has none
+	any_islands_found = false
+	any_loops_found   = false
+
 	if islands_per_phase !== nothing
 		for ph in 1:3
 			xs, ys = _edges_to_xy(_island_edges_for_phase(get(islands_per_phase, ph, nothing)))
+			any_islands_found |= !isempty(xs)
 			push!(traces, PlotlyJS.scatter(
 				x = xs, y = ys,
 				mode = "lines",
@@ -1682,6 +1687,7 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 				end
 			end
 			xs, ys = _edges_to_xy(loop_edge_set)
+			any_loops_found |= !isempty(xs)
 			push!(traces, PlotlyJS.scatter(
 				x = xs, y = ys,
 				mode = "lines",
@@ -1779,6 +1785,16 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 		]
 	)
 
+	# Text to the right of the highlight buttons (annotation 0 in the layout), which says when there are no islands or loops in the system.
+	# A message is only given if the islands (or loops) were checked, i.e. the islands_per_phase (or loops_per_phase) input was supplied.
+	no_islands_message = (islands_per_phase !== nothing && !any_islands_found) ? "There are no islands in this system" : ""
+	no_loops_message   = (loops_per_phase   !== nothing && !any_loops_found)   ? "There are no loops in this system"   : ""
+	highlight_message_annotation = PlotlyJS.attr(
+		text = "", xref = "paper", yref = "paper",
+		x = 0.78, xanchor = "left", y = 1.04, yanchor = "bottom",
+		showarrow = false, font = PlotlyJS.attr(size = 13, color = "#c0392b"),
+	)
+
 	menus = Any[phase_menu]
 	if has_overlays
 		highlight_menu = PlotlyJS.attr(
@@ -1791,18 +1807,18 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 			buttons = [
 				PlotlyJS.attr(
 					label  = "Hide Highlights",
-					method = "restyle",
-					args   = [Dict("opacity" => opacity_none), overlay_indices_0based]
+					method = "update",
+					args   = [Dict("opacity" => opacity_none), Dict("annotations[0].text" => ""), overlay_indices_0based]
 				),
 				PlotlyJS.attr(
 					label  = "Show Islands",
-					method = "restyle",
-					args   = [Dict("opacity" => opacity_islands), overlay_indices_0based]
+					method = "update",
+					args   = [Dict("opacity" => opacity_islands), Dict("annotations[0].text" => no_islands_message), overlay_indices_0based]
 				),
 				PlotlyJS.attr(
 					label  = "Show Loops",
-					method = "restyle",
-					args   = [Dict("opacity" => opacity_loops), overlay_indices_0based]
+					method = "update",
+					args   = [Dict("opacity" => opacity_loops), Dict("annotations[0].text" => no_loops_message), overlay_indices_0based]
 				),
 			]
 		)
@@ -1823,6 +1839,7 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 		showlegend = true,
 		margin = PlotlyJS.attr(t = 110),   # extra top margin so the button rows sit above the plot
 		updatemenus = menus,
+		annotations = [highlight_message_annotation],
 	)
 
 	p = PlotlyJS.plot(traces, layout)
