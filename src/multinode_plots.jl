@@ -42,8 +42,8 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
     end
 
     # Generate warnings or errors for improper inputs into the multinode plotting function
-    if Multinode_Inputs.number_of_plots_from_resilience_simulator > Multinode_Inputs.number_of_outages_to_simulate
-        @warn("In the Multinode_Inputs dictionary, the number_of_plots_from_resilience_simulator is larger than the number_of_outages_to_simulate, so fewer plots than indicated by number_of_plots_from_resilience_simulator will be generated.")
+    if Multinode_Inputs.number_of_plots_from_resilience_simulator > Multinode_Inputs.number_of_resilience_events_to_simulate
+        @warn("In the Multinode_Inputs dictionary, the number_of_plots_from_resilience_simulator is larger than the number_of_resilience_events_to_simulate, so fewer plots than indicated by number_of_plots_from_resilience_simulator will be generated.")
     end
 
     # If only using PMD (and not the simple powerflow model), then prevent trying to plot a REopt timestep that does not exist in the PMD model
@@ -65,33 +65,38 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
         throw(@error("In the Multinode_Inputs dictionary, the voltage_plot_time_step should be less than or equal to the number of timesteps in PMD_time_steps"))
     end
     
-    # Plot outage simulator results if the outage simulator was run
+    # Plot resilience simulator results if the resilience simulator was run. The results are organized by resilience scenario, and then by the length of the resilience event
     if Multinode_Inputs.run_resilience_simulator
-        mkdir(folder*"/Outage_Simulation_Plots")
+        mkdir(folder*"/Resilience_Simulation_Plots")
 
-        for y in collect(keys(data_dictionary_for_plots["resilience_simulator_results_for_plotting"]))
-            
-            MapOutageSimulatorResultsPlots(Multinode_Inputs, 
-                                        data_dictionary_for_plots["outage_survival_results"][y], 
-                                        data_dictionary_for_plots["outage_start_timesteps_checked"][y], 
-                                        data_dictionary_for_plots["TimeStamp"], 
-                                        y,
-                                        folder)
-            
-            values = collect(keys(data_dictionary_for_plots["resilience_simulator_results_for_plotting"][y]))
-            run_values = filter(x-> x isa Int, values)
-            
-            for z in run_values
-                data = data_dictionary_for_plots["resilience_simulator_results_for_plotting"][y][z]
-                print("\n making plots for $(y),$(z)")
-                m_outagesimulator = data["model"]
-                NodeList = data["NodeList"]
-                x = data["x"]
-                i = data["i"]
-                TotalTimeSteps = data["TotalTimeSteps"]
-                OutageLength_TimeSteps_Input = y
-                if termination_status(m_outagesimulator) == JuMP.OPTIMAL # double check that the outage simulator solved
-                    CreatePlotsForOutageSimulatorModel(Multinode_Inputs, m_outagesimulator, DataDictionaryForEachNode, OutageLength_TimeSteps_Input, TimeStamp, TotalTimeSteps, NodeList, x, i, folder)
+        for scenario_name in collect(keys(data_dictionary_for_plots["resilience_simulator_results_for_plotting"]))
+            scenario_plot_data = data_dictionary_for_plots["resilience_simulator_results_for_plotting"][scenario_name]
+
+            for y in collect(keys(scenario_plot_data))
+                
+                MapResilienceSimulatorResultsPlots(Multinode_Inputs, 
+                                            data_dictionary_for_plots["outage_survival_results"][scenario_name][y], 
+                                            data_dictionary_for_plots["outage_start_timesteps_checked"][scenario_name][y], 
+                                            data_dictionary_for_plots["TimeStamp"], 
+                                            y,
+                                            folder,
+                                            scenario_name)
+                
+                run_keys = collect(keys(scenario_plot_data[y]))
+                run_values = filter(x-> x isa Int, run_keys)
+                
+                for z in run_values
+                    data = scenario_plot_data[y][z]
+                    print("\n making plots for $(scenario_name), $(y),$(z)")
+                    m_resiliencesimulator = data["model"]
+                    NodeList = data["NodeList"]
+                    x = data["x"]
+                    i = data["i"]
+                    TotalTimeSteps = data["TotalTimeSteps"]
+                    ResilienceEventLength_TimeSteps_Input = y
+                    if termination_status(m_resiliencesimulator) == JuMP.OPTIMAL # double check that the resilience simulator solved
+                        CreatePlotsForResilienceSimulatorModel(Multinode_Inputs, m_resiliencesimulator, DataDictionaryForEachNode, ResilienceEventLength_TimeSteps_Input, TimeStamp, TotalTimeSteps, NodeList, x, i, folder, scenario_name)
+                    end
                 end
             end
         end
@@ -561,8 +566,7 @@ end
 function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptInputs_Combined, PowerFromGrid_data, folder)
     # Function to create additional plots using PlotlyJS
     
-    OutageStartTimeStep = Multinode_Inputs.single_outage_start_time_step
-    OutageStopTimeStep = Multinode_Inputs.single_outage_end_time_step
+    grid_outage_time_steps = REopt.GridOutageTimeStepsFromResilienceScenarios(Multinode_Inputs.resilience_scenarios) # The grid outages modeled in the optimization
 
     NodeList = []
     for i in Multinode_Inputs.REopt_inputs_list
@@ -655,19 +659,10 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
     Plots.plot!(days, BatteryCharging, label = "Combined Battery Charging")
     Plots.plot!(days, GeneratorOutput, label = "Combined Generator Output")
     Plots.plot!(days, PowerFromGrid, label = "Grid Power")
-    if Multinode_Inputs.model_outages_with_outages_vector
-        if Multinode_Inputs.outages_vector != []
-            # TODO: model the multiple outages in the static plot
-        end
-    elseif (OutageStopTimeStep - OutageStartTimeStep) > 0
-        OutageStart_Line = OutageStartTimeStep/24
-        OutageStop_Line = OutageStopTimeStep/24
-        Plots.plot!([OutageStart_Line, OutageStart_Line],[0,maximum(TotalLoad_series)], label= "Outage Start")
-        Plots.plot!([OutageStop_Line, OutageStop_Line],[0,maximum(TotalLoad_series)], label= "Outage End")
-        Plots.xlims!(OutageStartTimeStep-12, OutageStopTimeStep+12)
-    else
+    if isempty(grid_outage_time_steps)
         Plots.xlims!(0,7*Multinode_Inputs.time_steps_per_hour) # Show the first week of results
     end
+    # TODO: model the grid outages in the static plot
 
     Plots.title!("System Wide Power Demand and Generation")
     
@@ -740,10 +735,10 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
         y = PowerFromGrid
     ))  
     
-    if Multinode_Inputs.model_outages_with_outages_vector
-        if Multinode_Inputs.outages_vector != []
+    if !isempty(grid_outage_time_steps)
+        begin
             
-            outage_starts, outage_ends = REopt.DetermineOutageStartsAndEnds(Multinode_Inputs, Multinode_Inputs.outages_vector)
+            outage_starts, outage_ends = REopt.DetermineOutageStartsAndEnds(Multinode_Inputs, grid_outage_time_steps)
             
             # Combine all of the outage start lines into one trace (and all of the end lines into one trace), so that each has a single legend entry that controls all of its lines.
             # The nothing values separate the lines so that they are not connected to each other.
@@ -764,17 +759,6 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
             end
 
         end
-    elseif (OutageStopTimeStep - OutageStartTimeStep) > 0
-        OutageStart_Line = OutageStartTimeStep/(24 * Multinode_Inputs.time_steps_per_hour)
-        OutageStop_Line = OutageStopTimeStep/(24 * Multinode_Inputs.time_steps_per_hour)
-        push!(traces, PlotlyJS.scatter(name = "Outage Start", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color="red", dash="dot"),
-            x = [OutageStart_Line, OutageStart_Line],
-            y = [0,maximum(TotalLoad_series)]
-        ))  
-        push!(traces, PlotlyJS.scatter(name = "Outage End", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color="red", dash="dot"),
-            x = [OutageStop_Line, OutageStop_Line],
-            y = [0,maximum(TotalLoad_series)]
-        ))  
     end
 
     p = PlotlyJS.plot(traces, layout)
@@ -809,21 +793,12 @@ function PlotPowerFlows(results, TimeStamp, REopt_timesteps_for_dashboard_InREop
     
     model_total_timesteps = Int(8760*Multinode_Inputs.time_steps_per_hour) 
 
-    if Multinode_Inputs.model_outages_with_outages_vector 
+    grid_outage_time_steps = REopt.GridOutageTimeStepsFromResilienceScenarios(Multinode_Inputs.resilience_scenarios) # The grid outages modeled in the optimization
+    if !isempty(grid_outage_time_steps)
         PowerOutageIndicator = Array{String}(undef, model_total_timesteps)
         PowerOutageIndicator[:] .= "Not defined"
         for timestep in collect(1:model_total_timesteps) # REopt_timesteps_for_dashboard_InREoptTimes #PMDTimeSteps_for_dashboard_InPMDTimes
-            if timestep in Multinode_Inputs.outages_vector
-                PowerOutageIndicator[timestep] = " Grid outage"
-            else
-                PowerOutageIndicator[timestep] = ""
-            end
-        end
-    elseif (Multinode_Inputs.single_outage_end_time_step - Multinode_Inputs.single_outage_start_time_step) > 0
-        PowerOutageIndicator = Array{String}(undef, model_total_timesteps)
-        PowerOutageIndicator[:] .= "Not defined"
-        for timestep in collect(1:model_total_timesteps) # REopt_timesteps_for_dashboard_InREoptTimes # PMDTimeSteps_for_dashboard_InPMDTimes
-            if (timestep >= Multinode_Inputs.single_outage_start_time_step) && (timestep <= Multinode_Inputs.single_outage_end_time_step)
+            if timestep in grid_outage_time_steps
                 PowerOutageIndicator[timestep] = " Grid outage"
             else
                 PowerOutageIndicator[timestep] = ""
@@ -1301,103 +1276,107 @@ function SymbolData(results, line_cords, timesteps_to_model, minx, maxx, scalera
 end
 
 
-function CreatePlotsForOutageSimulatorModel(Multinode_Inputs, m_outagesimulator, DataDictionaryForEachNode, OutageLength_TimeSteps_Input, TimeStamp, TotalTimeSteps, NodeList, x, i, folder)
-    # This function makes plots for each of the REopt nodes
+function CreatePlotsForResilienceSimulatorModel(Multinode_Inputs, m_resiliencesimulator, DataDictionaryForEachNode, ResilienceEventLength_TimeSteps_Input, TimeStamp, TotalTimeSteps, NodeList, x, i, folder, scenario_name)
+    # This function makes plots for each of the REopt nodes, for one run of the resilience simulator for a resilience scenario
     
-    mkdir(folder*"/Outage_Simulation_Plots/OutageTimeStepsLength_$(OutageLength_TimeSteps_Input)_Simulation_Run_$(x)")
+    plot_folder = folder*"/Resilience_Simulation_Plots/$(scenario_name)/ResilienceEventTimeStepsLength_$(ResilienceEventLength_TimeSteps_Input)_Simulation_Run_$(x)"
+    mkpath(plot_folder)
     
     for n in NodeList
-        Plots.plot(JuMP.value.(m_outagesimulator[Symbol("dvPVToLoad_"*n)]), label = "PV to Load", linewidth = 3)
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvGenToLoad_"*n)]), label = "Gen to Load", linewidth = 3)
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvBatToLoad_"*n)]), label = "Battery to Load", linewidth = 3)
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvBatToLoadWithEfficiency_"*n)]), label = "Battery to Load with Efficiency Loss", linewidth = 3)
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvGridToLoad_"*n)]), label = "Grid to Load", linewidth = 3)
-        Plots.plot!(DataDictionaryForEachNode[n]["loads_kw"][i:(i+OutageLength_TimeSteps_Input-1)], label = "Total Load", linecolor = (:black), line = (:dash), linewidth = 3)
+        Plots.plot(JuMP.value.(m_resiliencesimulator[Symbol("dvPVToLoad_"*n)]), label = "PV to Load", linewidth = 3)
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvGenToLoad_"*n)]), label = "Gen to Load", linewidth = 3)
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvBatToLoad_"*n)]), label = "Battery to Load", linewidth = 3)
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvBatToLoadWithEfficiency_"*n)]), label = "Battery to Load with Efficiency Loss", linewidth = 3)
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvGridToLoad_"*n)]), label = "Grid to Load", linewidth = 3)
+        Plots.plot!(DataDictionaryForEachNode[n]["loads_kw"][i:(i+ResilienceEventLength_TimeSteps_Input-1)], label = "Total Load", linecolor = (:black), line = (:dash), linewidth = 3)
         Plots.xlabel!("Time Step") 
         Plots.ylabel!("Power (kW)") 
-        Plots.title!("Node "*n*": Load Balance, outage timestep: "*string(i)*" of "*string(TotalTimeSteps))
+        Plots.title!("Node "*n*": Load Balance, resilience event timestep: "*string(i)*" of "*string(TotalTimeSteps))
         Plots.ylabel!("Power (kW)")
-        Plots.savefig(folder*"/Outage_Simulation_Plots/OutageTimeStepsLength_$(OutageLength_TimeSteps_Input)_Simulation_Run_$(x)/Node_$(n)_Timestep_$(i)_Load_Balance_"*TimeStamp*".png")
+        Plots.savefig(plot_folder*"/Node_$(n)_Timestep_$(i)_Load_Balance_"*TimeStamp*".png")
     end 
 
-    # Plots results for each node during the outage
+    # Plots results for each node during the resilience event
     for n in NodeList
         # Plot the power export
-        Plots.plot(JuMP.value.(m_outagesimulator[Symbol("dvPVToGrid_"*n)]), label = "PV to Grid")
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvGenToGrid_"*n)]), label = "Gen to Grid")
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvBatToGrid_"*n)]), label = "Battery to Grid")
+        Plots.plot(JuMP.value.(m_resiliencesimulator[Symbol("dvPVToGrid_"*n)]), label = "PV to Grid")
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvGenToGrid_"*n)]), label = "Gen to Grid")
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvBatToGrid_"*n)]), label = "Battery to Grid")
         Plots.xlabel!("Time Step")
         Plots.ylabel!("Power (kW)")
-        Plots.title!("Node "*n*": Power Export, outage timestep "*string(i)*" of "*string(TotalTimeSteps))
+        Plots.title!("Node "*n*": Power Export, resilience event timestep "*string(i)*" of "*string(TotalTimeSteps))
         Plots.ylabel!("Power (kW)")
         
-        Plots.savefig(folder*"/Outage_Simulation_Plots/OutageTimeStepsLength_$(OutageLength_TimeSteps_Input)_Simulation_Run_$(x)/Node_$(n)_Timestep_$(i)_Power_Export_"*TimeStamp*".png")
+        Plots.savefig(plot_folder*"/Node_$(n)_Timestep_$(i)_Power_Export_"*TimeStamp*".png")
     
         # Plot the battery flows
-        Plots.plot(-JuMP.value.(m_outagesimulator[Symbol("dvBatToLoad_"*n)]), label = "Battery to Load")
-        Plots.plot!(-JuMP.value.(m_outagesimulator[Symbol("dvBatToGrid_"*n)]), label = "Battery to Grid")
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvGridToBat_"*n)]), label = "Grid to Battery")
-        Plots.plot!(JuMP.value.(m_outagesimulator[Symbol("dvPVToBat_"*n)]), label = "PV to Battery")
+        Plots.plot(-JuMP.value.(m_resiliencesimulator[Symbol("dvBatToLoad_"*n)]), label = "Battery to Load")
+        Plots.plot!(-JuMP.value.(m_resiliencesimulator[Symbol("dvBatToGrid_"*n)]), label = "Battery to Grid")
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvGridToBat_"*n)]), label = "Grid to Battery")
+        Plots.plot!(JuMP.value.(m_resiliencesimulator[Symbol("dvPVToBat_"*n)]), label = "PV to Battery")
         Plots.xlabel!("Time Step")
         Plots.ylabel!("Power (kW)")
-        Plots.title!("Node "*n*": Battery Flows, outage "*string(i)*" of "*string(TotalTimeSteps))
+        Plots.title!("Node "*n*": Battery Flows, resilience event "*string(i)*" of "*string(TotalTimeSteps))
         
             Plots.ylabel!("Power (kW)")
        
-        Plots.savefig(folder*"/Outage_Simulation_Plots/OutageTimeStepsLength_$(OutageLength_TimeSteps_Input)_Simulation_Run_$(x)/Node_$(n)_Timestep_$(i)_Battery_Flows_"*TimeStamp*".png")
+        Plots.savefig(plot_folder*"/Node_$(n)_Timestep_$(i)_Battery_Flows_"*TimeStamp*".png")
     
         # Plot the battery charge:
-        Plots.plot(JuMP.value.(m_outagesimulator[Symbol("BatteryCharge_"*n)]), label = "Battery Charge")
+        Plots.plot(JuMP.value.(m_resiliencesimulator[Symbol("BatteryCharge_"*n)]), label = "Battery Charge")
         Plots.xlabel!("Time Step")
         Plots.ylabel!("Charge (kWh)")
-        Plots.title!("Node "*n*": Battery Charge, outage "*string(i)*" of "*string(TotalTimeSteps))
+        Plots.title!("Node "*n*": Battery Charge, resilience event "*string(i)*" of "*string(TotalTimeSteps))
         
            Plots.ylabel!("Power (kW)")
         
-        Plots.savefig(folder*"/Outage_Simulation_Plots/OutageTimeStepsLength_$(OutageLength_TimeSteps_Input)_Simulation_Run_$(x)/Node_$(n)_Timestep_$(i)_Battery_Charge_"*TimeStamp*".png")
+        Plots.savefig(plot_folder*"/Node_$(n)_Timestep_$(i)_Battery_Charge_"*TimeStamp*".png")
     end
 end
 
 
-function MapOutageSimulatorResultsPlots(Multinode_Inputs, outage_survival_results, outage_start_timesteps, TimeStamp, OutageLength_TimeSteps_Input, folder)
-    # This function creates plots to summarize the outage simulation results
+function MapResilienceSimulatorResultsPlots(Multinode_Inputs, resilience_survival_results, resilience_start_timesteps, TimeStamp, ResilienceEventLength_TimeSteps_Input, folder, scenario_name)
+    # This function creates plots to summarize the resilience simulation results for one resilience scenario and one length of resilience event
     
-    indices_outage_survived = findall(x -> x==1, outage_survival_results) # Find indices of survived outages
-    indices_outage_not_survived = findall(x -> x==0, outage_survival_results) # Find indices of non-survived outages
+    plot_folder = folder*"/Resilience_Simulation_Plots/$(scenario_name)"
+    mkpath(plot_folder)
 
-    print("\n the indices_outage_survived is: $(indices_outage_survived)")
-    print("\n the outage_survival_results are: $(outage_survival_results)")
-    outage_start_timesteps_survived = outage_start_timesteps[indices_outage_survived]
-    outage_start_timesteps_not_survived = outage_start_timesteps[indices_outage_not_survived]
+    indices_resilience_survived = findall(x -> x==1, resilience_survival_results) # Find indices of survived resilience events
+    indices_resilience_not_survived = findall(x -> x==0, resilience_survival_results) # Find indices of non-survived resilience events
 
-    time_of_day_survived = zeros(length(outage_start_timesteps_survived))
-    day_of_year_survived = zeros(length(outage_start_timesteps_survived))
-    time_of_day_not_survived = zeros(length(outage_start_timesteps_not_survived))
-    day_of_year_not_survived = zeros(length(outage_start_timesteps_not_survived))
+    print("\n the indices_resilience_survived is: $(indices_resilience_survived)")
+    print("\n the resilience_survival_results are: $(resilience_survival_results)")
+    resilience_start_timesteps_survived = resilience_start_timesteps[indices_resilience_survived]
+    resilience_start_timesteps_not_survived = resilience_start_timesteps[indices_resilience_not_survived]
 
-    for x in collect(1:length(outage_start_timesteps_survived))
-        time_of_day_survived[x] = outage_start_timesteps_survived[x] % (24*Multinode_Inputs.time_steps_per_hour)
-        day_of_year_survived[x] = ceil(outage_start_timesteps_survived[x] / (24*Multinode_Inputs.time_steps_per_hour))
+    time_of_day_survived = zeros(length(resilience_start_timesteps_survived))
+    day_of_year_survived = zeros(length(resilience_start_timesteps_survived))
+    time_of_day_not_survived = zeros(length(resilience_start_timesteps_not_survived))
+    day_of_year_not_survived = zeros(length(resilience_start_timesteps_not_survived))
+
+    for x in collect(1:length(resilience_start_timesteps_survived))
+        time_of_day_survived[x] = resilience_start_timesteps_survived[x] % (24*Multinode_Inputs.time_steps_per_hour)
+        day_of_year_survived[x] = ceil(resilience_start_timesteps_survived[x] / (24*Multinode_Inputs.time_steps_per_hour))
     end
 
-    for x in collect(1:length(outage_start_timesteps_not_survived))
-        time_of_day_not_survived[x] = outage_start_timesteps_not_survived[x] % (24*Multinode_Inputs.time_steps_per_hour)
-        day_of_year_not_survived[x] = ceil(outage_start_timesteps_not_survived[x] / (24*Multinode_Inputs.time_steps_per_hour))
+    for x in collect(1:length(resilience_start_timesteps_not_survived))
+        time_of_day_not_survived[x] = resilience_start_timesteps_not_survived[x] % (24*Multinode_Inputs.time_steps_per_hour)
+        day_of_year_not_survived[x] = ceil(resilience_start_timesteps_not_survived[x] / (24*Multinode_Inputs.time_steps_per_hour))
     end        
 
     traces = PlotlyJS.GenericTrace[]
     push!(traces, PlotlyJS.histogram(x=time_of_day_survived, name="Survived", xbins_start=0, xbins_end=24, xbins_size=1))
     push!(traces, PlotlyJS.histogram(x=time_of_day_not_survived, name="Not Survived", xbins_start=0, xbins_end=24, xbins_size=1)) 
-    layout = PlotlyJS.Layout(barmode="stack", title = "$(OutageLength_TimeSteps_Input) Time Step Outage: Distribution of Survival by time of day", xaxis_title = "Time of Day (hour)", yaxis_title="Count")
+    layout = PlotlyJS.Layout(barmode="stack", title = "$(scenario_name), $(ResilienceEventLength_TimeSteps_Input) Time Step Resilience Event: Distribution of Survival by time of day", xaxis_title = "Time of Day (hour)", yaxis_title="Count")
     p1 = PlotlyJS.plot(traces, layout)
-    PlotlyJS.savefig(p1, folder*"/Outage_Simulation_Plots/Outage_Survival_Histogram_By_Time_Of_Day_$(OutageLength_TimeSteps_Input)_Timestep_Outage.html")
+    PlotlyJS.savefig(p1, plot_folder*"/Resilience_Survival_Histogram_By_Time_Of_Day_$(ResilienceEventLength_TimeSteps_Input)_Timestep_Resilience_Event.html")
         
     traces = PlotlyJS.GenericTrace[]
     push!(traces, PlotlyJS.histogram(x=day_of_year_survived, name="Survived", xbins_start=0, xbins_end=371, xbins_size=7))
     push!(traces, PlotlyJS.histogram(x=day_of_year_not_survived, name="Not Survived", xbins_start=0, xbins_end=371, xbins_size=7)) 
-    layout = PlotlyJS.Layout(barmode="stack", title = "$(OutageLength_TimeSteps_Input) Time Step Outage: Distribution of Survival by day of year", xaxis_title = "Day of Year (binned in weekly intervals)", yaxis_title="Count")
+    layout = PlotlyJS.Layout(barmode="stack", title = "$(scenario_name), $(ResilienceEventLength_TimeSteps_Input) Time Step Resilience Event: Distribution of Survival by day of year", xaxis_title = "Day of Year (binned in weekly intervals)", yaxis_title="Count")
     p2 = PlotlyJS.plot(traces, layout)
-    PlotlyJS.savefig(p2, folder*"/Outage_Simulation_Plots/Outage_Survival_Histogram_By_Day_Of_Year_$(OutageLength_TimeSteps_Input)_Timestep_Outage.html")
+    PlotlyJS.savefig(p2, plot_folder*"/Resilience_Survival_Histogram_By_Day_Of_Year_$(ResilienceEventLength_TimeSteps_Input)_Timestep_Resilience_Event.html")
     
 end
 
