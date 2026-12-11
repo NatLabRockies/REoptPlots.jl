@@ -13,7 +13,7 @@ data_dictionary_for_plots = Dict([
     ("OutageLength_TimeSteps_Input", OutageLength_TimeSteps_Input),
     ("m_outagesimulator", m_outagesimulator),
     ("DataDictionaryForEachNode", DataDictionaryForEachNode),
-    ("outage_simulator_results_for_plotting", outage_simulator_results_for_plotting),
+    ("resilience_simulator_results_for_plotting", resilience_simulator_results_for_plotting),
     ("Compiled_results)
 ])
 =#
@@ -42,8 +42,8 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
     end
 
     # Generate warnings or errors for improper inputs into the multinode plotting function
-    if Multinode_Inputs.number_of_plots_from_outage_simulator > Multinode_Inputs.number_of_outages_to_simulate
-        @warn("In the Multinode_Inputs dictionary, the number_of_plots_from_outage_simulator is larger than the number_of_outages_to_simulate, so fewer plots than indicated by number_of_plots_from_outage_simulator will be generated.")
+    if Multinode_Inputs.number_of_plots_from_resilience_simulator > Multinode_Inputs.number_of_outages_to_simulate
+        @warn("In the Multinode_Inputs dictionary, the number_of_plots_from_resilience_simulator is larger than the number_of_outages_to_simulate, so fewer plots than indicated by number_of_plots_from_resilience_simulator will be generated.")
     end
 
     # If only using PMD (and not the simple powerflow model), then prevent trying to plot a REopt timestep that does not exist in the PMD model
@@ -66,10 +66,10 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
     end
     
     # Plot outage simulator results if the outage simulator was run
-    if Multinode_Inputs.run_outage_simulator
+    if Multinode_Inputs.run_resilience_simulator
         mkdir(folder*"/Outage_Simulation_Plots")
 
-        for y in collect(keys(data_dictionary_for_plots["outage_simulator_results_for_plotting"]))
+        for y in collect(keys(data_dictionary_for_plots["resilience_simulator_results_for_plotting"]))
             
             MapOutageSimulatorResultsPlots(Multinode_Inputs, 
                                         data_dictionary_for_plots["outage_survival_results"][y], 
@@ -78,11 +78,11 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
                                         y,
                                         folder)
             
-            values = collect(keys(data_dictionary_for_plots["outage_simulator_results_for_plotting"][y]))
+            values = collect(keys(data_dictionary_for_plots["resilience_simulator_results_for_plotting"][y]))
             run_values = filter(x-> x isa Int, values)
             
             for z in run_values
-                data = data_dictionary_for_plots["outage_simulator_results_for_plotting"][y][z]
+                data = data_dictionary_for_plots["resilience_simulator_results_for_plotting"][y][z]
                 print("\n making plots for $(y),$(z)")
                 m_outagesimulator = data["model"]
                 NodeList = data["NodeList"]
