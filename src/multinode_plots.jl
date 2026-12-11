@@ -47,10 +47,10 @@ function multinode_create_plots(data_dictionary_for_plots, filepath_for_saving_p
     end
 
     # If only using PMD (and not the simple powerflow model), then prevent trying to plot a REopt timestep that does not exist in the PMD model
-    if !(Multinode_Inputs.apply_simple_powerflow_model_to_timesteps_that_do_not_use_PMD)
+    if !(Multinode_Inputs.apply_simple_power_balance_model_to_timesteps_that_do_not_use_PMD)
         for i in time_steps_for_results_dashboard
             if i ∉ Multinode_Inputs.PMD_time_steps
-                throw(@error("Because the simple powerflow model is not being used, please make this adjustment to the model inputs: every time step for the results dashboard (time_steps_for_results_dashboard) must be in the PMD time steps (PMD_time_steps)."))
+                throw(@error("Because the simple power balance model is not being used, please make this adjustment to the model inputs: every time step for the results dashboard (time_steps_for_results_dashboard) must be in the PMD time steps (PMD_time_steps)."))
             end
         end
     end
@@ -810,12 +810,12 @@ function PlotPowerFlows(results, TimeStamp, REopt_timesteps_for_dashboard_InREop
     
     PowerFlowModelIndicator = Array{String}(undef, model_total_timesteps)
     PowerFlowModelIndicator[:] .= "Not defined"
-    if Multinode_Inputs.apply_simple_powerflow_model_to_timesteps_that_do_not_use_PMD
+    if Multinode_Inputs.apply_simple_power_balance_model_to_timesteps_that_do_not_use_PMD
         for timestep in collect(1:model_total_timesteps)
             if timestep in PMDTimeSteps_InREoptTimes
                 PowerFlowModelIndicator[timestep] = "Model: PMD"
             else
-                PowerFlowModelIndicator[timestep] = "Model: Simple Powerflow"
+                PowerFlowModelIndicator[timestep] = "Model: Simple Power Balance"
             end
         end
     else
@@ -1938,7 +1938,6 @@ function create_distribution_system_map(eng_model_or_path, data_math, coordinate
 
 	return p
 end
-
 
 
 function Create_Multiphase_Voltage_Plot(results, TimeStamp, voltage_plot_time_step, folder; file_suffix="")
