@@ -566,7 +566,6 @@ end
 function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptInputs_Combined, PowerFromGrid_data, folder)
     # Function to create additional plots using PlotlyJS
     
-    grid_outage_time_steps = REopt.GridOutageTimeStepsFromResilienceScenarios(Multinode_Inputs.resilience_scenarios) # The grid outages modeled in the optimization
 
     NodeList = []
     for i in Multinode_Inputs.REopt_inputs_list
@@ -652,6 +651,7 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
     end 
        
     #Plot the network-wide power use in a static plot
+    #=
     days = collect(1:(Multinode_Inputs.time_steps_per_hour * 8760))/(Multinode_Inputs.time_steps_per_hour * 24)
     Plots.plot(days, TotalLoad_series, label="Total Load")
     Plots.plot!(days, PVOutput, label="Combined PV Output")
@@ -665,7 +665,8 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
     # TODO: model the grid outages in the static plot
 
     Plots.title!("System Wide Power Demand and Generation")
-    
+    =#
+
     # Interactive plot using PlotlyJS
     traces = PlotlyJS.GenericTrace[]
     layout = PlotlyJS.Layout(title_text = "System Wide Power Demand and Generation", xaxis_title_text = "Day", yaxis_title_text = "Power (kW)")
@@ -735,30 +736,69 @@ function Aggregated_PowerFlows_Plot(results, TimeStamp, Multinode_Inputs, REoptI
         y = PowerFromGrid
     ))  
     
-    if !isempty(grid_outage_time_steps)
-        begin
-            
-            outage_starts, outage_ends = REopt.DetermineOutageStartsAndEnds(Multinode_Inputs, grid_outage_time_steps)
-            
-            # Combine all of the outage start lines into one trace (and all of the end lines into one trace), so that each has a single legend entry that controls all of its lines.
-            # The nothing values separate the lines so that they are not connected to each other.
-            outage_line_y = [0, maximum(TotalLoad_series), nothing]
+    #grid_outage_time_steps = REopt.GridOutageTimeStepsFromResilienceScenarios(Multinode_Inputs.resilience_scenarios) # The grid outages modeled in the optimization
 
-            if !isempty(outage_starts)
-                push!(traces, PlotlyJS.scatter(name = "Outage Start", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color="red"),
-                    x = vcat([[i, i, nothing] for i in outage_starts]...),
-                    y = repeat(outage_line_y, length(outage_starts))
-                ))
+    if !isempty(Multinode_Inputs.resilience_scenarios)
+        
+            colors = ["red", "brown", "teal","purple", "gold","darkslateblue","deeppink","magenta"]
+            index = 1
+
+        # The box extends above and below all of the plotted series, with a 10% margin
+            # These box value calculations were written with the assistance of AI
+        all_plotted_values = vcat(TotalLoad_series, PVOutput, BatteryOutput, -BatteryCharging, GeneratorOutput, PowerFromGrid)
+        box_top = maximum(all_plotted_values)
+        box_bottom = minimum(all_plotted_values)
+        box_margin = 0.1 * max(abs(box_top), abs(box_bottom), 1.0)
+        box_top += box_margin
+        box_bottom -= box_margin
+
+        for (index, (resilience_scenario_name, resilience_scenario)) in enumerate(Multinode_Inputs.resilience_scenarios)
+            # This for loop was written with the assistance of AI
+
+            # The time steps can be entered as nested vectors or ranges, so they are flattened first
+            scenario_timesteps = REopt.FlattenTimeSteps(resilience_scenario["applicable_timesteps_in_optimization"])
+            event_starts, event_ends = REopt.DetermineOutageStartsAndEnds(Multinode_Inputs, scenario_timesteps) # in days
+
+            # One trace for all of the boxes of the scenario (the nothing values separate the boxes), so the scenario has a single legend entry
+            box_x = Union{Nothing, Float64}[]
+            box_y = Union{Nothing, Float64}[]
+            for (event_start, event_end) in zip(event_starts, event_ends)
+                append!(box_x, [event_start, event_start, event_end, event_end, event_start, nothing])
+                append!(box_y, [box_bottom,  box_top,     box_top,   box_bottom, box_bottom, nothing])
             end
 
-            if !isempty(outage_ends)
-                push!(traces, PlotlyJS.scatter(name = "Outage End", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color="red", dash="dot"),
-                    x = vcat([[i, i, nothing] for i in outage_ends]...),
-                    y = repeat(outage_line_y, length(outage_ends))
-                ))
-            end
-
+            push!(traces, PlotlyJS.scatter(name = "$(resilience_scenario_name)", showlegend = true, mode = "lines", fill = "none",
+                line = PlotlyJS.attr(width = 3, color = colors[mod1(index, length(colors))]),
+                x = box_x, y = box_y,
+                hoverinfo = "name"))
         end
+
+            #=
+            # Original code
+            for (resilience_scenario_name, resilience_scenario) in Multinode_Inputs.resilience_scenarios
+                
+                outage_starts, outage_ends = REopt.DetermineOutageStartsAndEnds(Multinode_Inputs, resilience_scenario["applicable_timesteps_in_optimization"])
+                
+                # Combine all of the outage start lines into one trace (and all of the end lines into one trace), so that each has a single legend entry that controls all of its lines.
+                # The nothing values separate the lines so that they are not connected to each other.
+                outage_line_y = [0, maximum(TotalLoad_series), nothing]
+
+                if !isempty(outage_starts)
+                    push!(traces, PlotlyJS.scatter(name = "$(resilience_scenario_name) Start", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color=colors[index]),
+                        x = vcat([[i, i, nothing] for i in outage_starts]...),
+                        y = repeat(outage_line_y, length(outage_starts))
+                    ))
+                end
+
+                if !isempty(outage_ends)
+                    push!(traces, PlotlyJS.scatter(name = "$(resilience_scenario_name) End", showlegend = true, fill = "none", line = PlotlyJS.attr(width = 3, color=colors[index], dash="dot"),
+                        x = vcat([[i, i, nothing] for i in outage_ends]...),
+                        y = repeat(outage_line_y, length(outage_ends))
+                    ))
+                end
+            end
+            =#
+        
     end
 
     p = PlotlyJS.plot(traces, layout)
@@ -808,6 +848,18 @@ function PlotPowerFlows(results, TimeStamp, REopt_timesteps_for_dashboard_InREop
         PowerOutageIndicator = repeat([""], model_total_timesteps)
     end
     
+    ResilienceScenarioIndicator = repeat([""], model_total_timesteps)
+    if !isempty(Multinode_Inputs.resilience_scenarios)
+        # This if statement was generated with the assistance of AI.
+        for (resilience_scenario_name, resilience_scenario) in Multinode_Inputs.resilience_scenarios
+            for scenario_timestep in REopt.FlattenTimeSteps(resilience_scenario["applicable_timesteps_in_optimization"])
+                if 1 <= scenario_timestep <= model_total_timesteps
+                    ResilienceScenarioIndicator[scenario_timestep] = ", Resilience scenario: $(resilience_scenario_name)"
+                end
+            end
+        end
+    end
+
     PowerFlowModelIndicator = Array{String}(undef, model_total_timesteps)
     PowerFlowModelIndicator[:] .= "Not defined"
     if Multinode_Inputs.apply_simple_power_balance_model_to_timesteps_that_do_not_use_PMD
@@ -974,7 +1026,7 @@ function PlotPowerFlows(results, TimeStamp, REopt_timesteps_for_dashboard_InREop
                            ),
 
                 name = "time=$(j)",
-                layout=PlotlyJS.attr(title_text="Power Flow Time Series Animation, from  $(start_datetime)  to  $(end_datetime)", 
+                layout=PlotlyJS.attr(title_text="Power Flow Time Series Animation, from  $(start_datetime)  to  $(end_datetime)$(ResilienceScenarioIndicator[j])", 
                                     xaxis_title_text = "",
                                     yaxis_title_text = "",
                                                     
@@ -1175,7 +1227,7 @@ function PlotPowerFlows(results, TimeStamp, REopt_timesteps_for_dashboard_InREop
             Plots.ylims!(ymin - (ylimits_multiplier * y_range), ymax + (ylimits_multiplier * y_range))
 
             label_datetime = Dates.format(DateTime(2021, 1, 1) + Day(floor(timestep_day)) + Second(round(60*60*24*(timestep_day - floor(timestep_day)))), "U d at HH:MM") # This line of code is based off of code suggested by generative AI
-            display(Plots.title!("Powerflow Results and Layout: $(label_datetime) (time step $(j))"))
+            display(Plots.title!("Powerflow Results and Layout: $(label_datetime) (time step $(j))$(ResilienceScenarioIndicator[j])"))
 
             Plots.savefig(folder*"/Static_powerflow_plots_per_timestep/Powerflow_Results_and_Layout_StaticPlot_timestep$(j).png")
            
